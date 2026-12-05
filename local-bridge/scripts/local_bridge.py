@@ -44,8 +44,12 @@ DEFAULTS = {
     # Legacy single-backend keys, read as a strata server when "server" is absent.
     "strata": "",
     "launch_args": [],
+    # Tier effort -> effort the model is sent, for templates that reject a level, e.g. {"medium": "low"};
+    # null sends no reasoning effort at all. Unlisted levels pass through unchanged.
+    "efforts": {},
 }
-PROFILE_KEYS = {"endpoint", "model_id", "context", "output", "server"}
+PROFILE_KEYS = {"endpoint", "model_id", "context", "output", "server", "efforts"}
+EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh")
 SERVER_KEYS = {"strata": {"kind", "strata", "launch_args"}, "process": {"kind", "exe", "args", "path_prepend"}}
 GPU_SERVER_IMAGES = ("llama-server.exe", "strata.exe", "ollama.exe", "ollama_llama_server.exe", "LM Studio.exe", "lms.exe")
 MAX_FILES = 5000
@@ -127,7 +131,19 @@ def load_config(path: Path = CONFIG_PATH, profile: str | None = None) -> dict:
         unknown = set(spec) - SERVER_KEYS[kind]
         if unknown:
             raise BridgeError(f"Unknown server keys for kind {kind!r}: {', '.join(sorted(unknown))}")
+    efforts = config["efforts"]
+    tier_efforts = {effort for effort, _ in TIERS.values()}
+    if not isinstance(efforts, dict) or set(efforts) - tier_efforts or any(
+            value is not None and value not in EFFORT_LEVELS for value in efforts.values()):
+        raise BridgeError(f"efforts must map {', '.join(sorted(tier_efforts))} to one of "
+                          f"{', '.join(EFFORT_LEVELS)} or null")
     return config
+
+
+def tier_effort(config: dict, tier: str) -> tuple[str | None, int]:
+    """The reasoning effort variant to send for a tier (None: send none) and its step cap."""
+    effort, steps = TIERS[tier]
+    return config["efforts"].get(effort, effort), steps
 
 
 def hash_file(path: Path) -> str:
@@ -217,7 +233,7 @@ def state_paths(config: dict) -> dict[str, Path]:
 
 def opencode_base_config(config: dict) -> dict:
     """The fixed provider config the worker loads. It replaces, not extends, the user's global OpenCode config."""
-    variants = {effort: {"reasoningEffort": effort} for effort in ("none", "low", "medium", "high")}
+    variants = {effort: {"reasoningEffort": effort} for effort in EFFORT_LEVELS}
     return {
         "$schema": "https://opencode.ai/config.json",
         "provider": {
@@ -479,7 +495,7 @@ def run_child(run_dir: Path, task_file: Path, tier: str, mode: str, allow_comman
         status = json.loads(status_path.read_text(encoding="utf-8"))
         if status.get("state") != "PREPARED":
             raise BridgeError("Run has already been used; prepare a fresh run")
-        effort, steps = TIERS[tier]
+        effort, steps = tier_effort(config, tier)
         try:
             opencode = resolve_opencode(config)
             health = server_health(config)
@@ -509,7 +525,7 @@ def run_child(run_dir: Path, task_file: Path, tier: str, mode: str, allow_comman
         write_json(run_dir / "selection.json", {"selected": selected, "agent": agent})
         write_json(status_path, {"state": "RUNNING", "selected": selected, "started_at": time.time(), "pid": None})
         args = [opencode, "run", "--pure", "--format", "json", "--dir", str(workspace), "--agent", "bridge-worker", "--model", selected["model"],
-                "--variant", effort, "--title", f"local-bridge {run_dir.name[:8]}", prompt]
+                *(["--variant", effort] if effort else []), "--title", f"local-bridge {run_dir.name[:8]}", prompt]
         stdout_path, stderr_path = run_dir / "stdout.jsonl", run_dir / "stderr.txt"
         started = time.time()
         timed_out = False

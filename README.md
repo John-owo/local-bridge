@@ -16,6 +16,8 @@
 - Windows、Python 3.10+、[OpenCode](https://opencode.ai) 1.18.x（`npm i -g opencode-ai`）。
 - 本機 OpenAI 相容推論伺服器，以設定檔（profile）切換：預設 `qwen27b`（LM Studio 附帶的 llama.cpp Vulkan runtime + Qwen3.8-27B GGUF），
   另有 `flash-next`（[Strata](https://github.com/Niko1221/Strata) + Qwen3.8-Flash-Next，需另外安裝）。
+- 有些模型的 chat template 不接受某些 reasoning effort（例如 Qwen4 只收 low／high／xhigh，送 `medium` 會回 400）。
+  在 profile 加 `"efforts": {"medium": "low"}` 改送別的等級；值設為 `null` 則完全不送。
 
 ## 安裝（Windows）
 

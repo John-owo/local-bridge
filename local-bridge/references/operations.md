@@ -66,6 +66,31 @@ every step's text (a model wrote its answer, made one more tool call and closed 
 runs that hit the step cap (one 27B review re-read the same file 74 times) end as `FAILED_STEP_LIMIT` instead of
 `SUCCESS`; an unparsed tool call as the answer is `FAILED_OUTPUT`.
 
+## Qwen4-35B-A3B (2026-12-05)
+
+The settings that work as a worker are: thinking on at low effort, the model card's thinking sampling, and a 16K output
+limit. With thinking off, Qwen4 makes tool calls without writing any text between them and often never closes the task:
+6 of 30 runs on llama.cpp and Strata kept calling tools until the step cap. Its template also rejects `medium`, so the
+profile maps it with `"efforts": {"medium": "low"}`.
+
+| Qwen4 UD-IQ4_XS on llama.cpp b12977 | runs | mean | runs at the step cap | task time |
+|---|---|---|---|---|
+| thinking off, temp 0.7, presence 1.5, output 4096 | 10 | 0.80 | 3 | 50-670 s |
+| thinking low, temp 1.0, top-p 0.95, presence 0, output 4096 | 15 | 0.71 | 0 (5 ran out of output while thinking) | 48-166 s |
+| **thinking low, same sampling, output 16384** | 15 | **0.96** | 0 (at most 7 steps) | 55-543 s |
+
+Example profile (`--n-cpu-moe 32` fits about 12 GB of free VRAM; lower it when more is free):
+
+```json
+"qwen4": {"endpoint": "http://127.0.0.1:1234/v1", "model_id": "qwen4-35b-a3b", "context": 65536, "output": 16384,
+  "efforts": {"medium": "low"},
+  "server": {"kind": "process", "exe": "E:\\LLM\\llama.cpp\\b12977\\llama-server.exe", "args": [
+    "-m", "<Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf>", "-a", "qwen4-35b-a3b", "-c", "65536", "-ngl", "99",
+    "--n-cpu-moe", "32", "-ot", "per_layer_token_embd=CPU", "--load-mode", "none", "--lazy-mode", "off",
+    "-fa", "auto", "--jinja", "--reasoning", "on", "--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
+    "--min-p", "0", "--presence-penalty", "0", "--cache-ram", "0", "-np", "1", "--host", "127.0.0.1", "--port", "1234"]}}
+```
+
 ## SSD wear
 
 Wear comes from writes; reads cost only heat and speed.

@@ -159,6 +159,19 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(bridge.BridgeError, "launch_args"):
             bridge.load_config(self.path)
 
+    def test_profile_efforts_remap_or_drop_the_tier_effort(self):
+        self.write({"profile": "q4", "profiles": {"q4": {"model_id": "q4", "efforts": {"medium": "low", "high": None}}}})
+        config = bridge.load_config(self.path)
+        self.assertEqual(bridge.tier_effort(config, "routine"), ("low", 40))
+        self.assertEqual(bridge.tier_effort(config, "standard"), ("low", 80))
+        self.assertEqual(bridge.tier_effort(config, "complex"), (None, 120))
+        self.assertIn("xhigh", bridge.opencode_base_config(config)["provider"]["local"]["models"]["q4"]["variants"])
+        self.assertEqual(bridge.tier_effort(bridge.load_config(self.base / "missing.json"), "standard"), ("medium", 80))
+        for bad in ({"medium": "max"}, {"extreme": "low"}, ["low"]):
+            self.write({"profile": "q4", "profiles": {"q4": {"efforts": bad}}})
+            with self.assertRaisesRegex(bridge.BridgeError, "efforts must map"):
+                bridge.load_config(self.path)
+
     def test_legacy_flat_strata_config_still_loads(self):
         self.write({"strata": "s.cmd", "launch_args": ["--model", "q"]})
         config = bridge.load_config(self.path)
