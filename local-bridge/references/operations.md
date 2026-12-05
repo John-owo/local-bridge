@@ -12,6 +12,7 @@ S70 Pro (E:), system drive Intel 660p QLC (C:), page files 32-48 GB on C: and E:
 |---|---|---|---|---|
 | `qwen4` (installed default since 2026-12-05) | Qwen4-35B-A3B UD-IQ4_XS + MTP | Strata 0.2.26 / engine 0.1.74 HIP, via a Python launcher (below) | `http://127.0.0.1:1234/v1` | installed |
 | `qwen4-llamacpp` | Qwen4-35B-A3B UD-IQ4_XS | llama-server b12977 Vulkan | `http://127.0.0.1:1234/v1` | installed (fallback) |
+| `qwen4-uncensored` | Qwen4-35B-A3B Uncensored AD-IQ4_XS (AtomicChat) + MTP | Strata, same launcher, own run config | `http://127.0.0.1:1234/v1` | installed |
 | `qwen27b` | Qwen3.8-27B UD-IQ3_XXS (10.9 GB) | llama-server from LM Studio's Vulkan runtime 2.37.0 | `http://127.0.0.1:1234/v1` | model removed 2026-12-05 |
 | `flash-next` | Qwen3.8-Flash-Next Coder IQ1_M via Strata | `strata launch` | `http://127.0.0.1:8080/v1` | **removed 2026-10-23 to free E:**; reinstall first (see below) |
 
@@ -114,8 +115,30 @@ draft layer. Results on the same 5 tasks x 3, thinking low on both:
 - **`STRATA_VERIFY_ASYNC_LAUNCH=1` is required on the RX 9070 XT.** Without it the engine hangs after
   `captured the 1-token window`: 0 of 6 starts came up, against 21 of 21 with it (upstream issue #7967).
 - **MTP:** the run config sets `qwen4_mtp` to the runtime folder built by Strata's `mtp_fetch` -> `mtp_pack` ->
-  `mtp_rt` chain, plus `qwen4_mtp_mode: on`, `qwen4_mtp_spec: 3` and `drafting: mtp`. Decode went up 18-34%, with
-  71-81% of drafts accepted.
+  `mtp_rt` chain, plus `qwen4_mtp_mode: on`, `qwen4_mtp_spec: 2` and `drafting: mtp`. The launcher sets the draft
+  min-p to 0.1, a Strata constant with no switch, by patching `strata_control.qwen4_family.GGUF_SPEC_MIN_P` before
+  `server.py` runs.
+
+  Swept 2026-12-05 on 5 prompt kinds at 320K context, mean decode in tok/s:
+
+  | Setting | Mean decode |
+  |---|---|
+  | MTP off | 75.5 |
+  | K3 / 0.5 (Strata's default) | 98-102 |
+  | K4 / 0.5 | 95.8 |
+  | K5 / 0.5 | 94.6 |
+  | K2 / 0.5 | about 100 |
+  | K2 / 0.3 | about 108 |
+  | **K2 / 0.1** | **about 109** |
+
+  The 5x3 bench with K2/0.1 at 320K: 1.00, 57 s/task.
+- **Context 327680 (320K):** costs about 3.2 GB of locked RAM and no measurable speed. 512K is 8-10% slower on short
+  prompts. Qwen4 is natively 1M (no YaRN).
+- **`qwen4-uncensored` profile:** AtomicChat's abliterated AD-IQ4_XS through the same launcher (`--config
+  E:\LLM\strata\qwen4-uncensored-ad-iq4xs-mtp.json`).
+  - Its PLE table is Q4_1, which the engine refuses, so the profile reads the Unsloth shard's IQ4_NL table. The
+    abliteration LoRA does not touch `per_layer_token_embd`.
+  - About 88 tok/s; bench 0.956 at 118 s/task.
 - **Strata ignores the request's model name**, so `model_id` and the clients' model names stay `qwen4-35b-a3b`.
 - **Codex's own local profile needs `[features] apps = false`** (also `memories = false` and `multi_agent = false`).
   llama.cpp drops Responses `namespace` tools, so they never reached the model. Strata serves them, and the ChatGPT app
