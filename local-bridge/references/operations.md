@@ -10,7 +10,9 @@ S70 Pro (E:), system drive Intel 660p QLC (C:), page files 32-48 GB on C: and E:
 
 | Profile | Model | Server | Endpoint | Status |
 |---|---|---|---|---|
-| `qwen27b` (default) | Qwen3.8-27B UD-IQ3_XXS (10.9 GB) | llama-server from LM Studio's Vulkan runtime 2.37.0 | `http://127.0.0.1:1234/v1` | installed |
+| `qwen4` (installed default since 2026-12-05) | Qwen4-35B-A3B UD-IQ4_XS + MTP | Strata 0.2.26 / engine 0.1.74 HIP, via a Python launcher (below) | `http://127.0.0.1:1234/v1` | installed |
+| `qwen4-llamacpp` | Qwen4-35B-A3B UD-IQ4_XS | llama-server b12977 Vulkan | `http://127.0.0.1:1234/v1` | installed (fallback) |
+| `qwen27b` | Qwen3.8-27B UD-IQ3_XXS (10.9 GB) | llama-server from LM Studio's Vulkan runtime 2.37.0 | `http://127.0.0.1:1234/v1` | model removed 2026-12-05 |
 | `flash-next` | Qwen3.8-Flash-Next Coder IQ1_M via Strata | `strata launch` | `http://127.0.0.1:8080/v1` | **removed 2026-10-23 to free E:**; reinstall first (see below) |
 
 | Action | Command |
@@ -20,7 +22,7 @@ S70 Pro (E:), system drive Intel 660p QLC (C:), page files 32-48 GB on C: and E:
 | Use another profile once | `python BRIDGE --profile flash-next server start` |
 | Server log (process profiles) | `<state_dir>\server-<profile>.log` |
 
-`server start` launches llama-server detached (it survives the calling shell) and records its pid in
+`server start` launches a process profile's server detached (it survives the calling shell) and records its pid in
 `<state_dir>\server-<profile>.json`; `server stop` kills only that recorded pid after checking the image name.
 Only one GPU model server at a time: `server start` refuses while llama-server, Strata, Ollama or LM Studio runs.
 Do not run `E:\LLM\start-server.ps1` and the bridge's server together; both use port 1234.
@@ -90,6 +92,37 @@ Example profile (`--n-cpu-moe 32` fits about 12 GB of free VRAM; lower it when m
     "-fa", "auto", "--jinja", "--reasoning", "on", "--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
     "--min-p", "0", "--presence-penalty", "0", "--cache-ram", "0", "-np", "1", "--host", "127.0.0.1", "--port", "1234"]}}
 ```
+
+### On Strata (the installed default since 2026-12-05 evening)
+
+Same model and GGUF files, served by Strata 0.2.26 (engine `strata-q4-lite` 0.1.74 HIP) with thinking low and the MTP
+draft layer. Results on the same 5 tasks x 3, thinking low on both:
+
+| Backend | mean | task time |
+|---|---|---|
+| llama.cpp b12977 (above) | 0.96 | 192 s on average |
+| **Strata + MTP** | **1.00** | **63 s on average** (28-196 s) |
+
+- **The process server is a Python launcher, not PowerShell.** The profile's `exe` is Strata's Python. Its argument is
+  `E:\LLM\strata\serve-qwen4.py`, which:
+  - sets the environment (only for its own process);
+  - runs `serve/server.py --engine strata --config E:\LLM\strata\qwen4-iq4xs-mtp.json --port 1234` in the same process.
+
+  So `server stop`, whose taskkill `/T` follows the recorded pid, reaches `strata.exe`. PowerShell cannot be the `exe`:
+  `server start` uses `DETACHED_PROCESS`, and `powershell.exe` exits at once with no output under that flag.
+  `E:\LLM\start-server.ps1` calls the same launcher.
+- **`STRATA_VERIFY_ASYNC_LAUNCH=1` is required on the RX 9070 XT.** Without it the engine hangs after
+  `captured the 1-token window`: 0 of 6 starts came up, against 21 of 21 with it (upstream issue #7967).
+- **MTP:** the run config sets `qwen4_mtp` to the runtime folder built by Strata's `mtp_fetch` -> `mtp_pack` ->
+  `mtp_rt` chain, plus `qwen4_mtp_mode: on`, `qwen4_mtp_spec: 3` and `drafting: mtp`. Decode went up 18-34%, with
+  71-81% of drafts accepted.
+- **Strata ignores the request's model name**, so `model_id` and the clients' model names stay `qwen4-35b-a3b`.
+- **Codex's own local profile needs `[features] apps = false`** (also `memories = false` and `multi_agent = false`).
+  llama.cpp drops Responses `namespace` tools, so they never reached the model. Strata serves them, and the ChatGPT app
+  connectors alone pushed each turn to about 280K tokens. This does not affect local-bridge workers: OpenCode sends
+  plain function tools.
+- **Seen once, not reproduced:** a running Strata stopped reading long prompts, while short ones still answered.
+  Restarting the server fixed it.
 
 ## SSD wear
 
